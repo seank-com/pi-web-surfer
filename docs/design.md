@@ -525,8 +525,9 @@ The existing no-overwrite rule still applies. The final profile sets
 `downloadsDir` to `~/Downloads` only when that profile is separately
 authorized. A disposable test uses its own profile and download directory.
 
-Close only resources the test or the tool owns. A verified download remains
-after that close. Do not kill an unrelated Chrome.
+Set `browserProfile` to a managed profile name (not a path) to retain Chrome’s user-data directory under the project configuration directory’s `web-surfer-browser/` folder. Omit it for a disposable directory. A sibling lock directory prevents concurrent tool ownership; a stale lock is not recovered automatically. The loopback test build uses an isolated Playwright context, so web session data in that context is not persistent.
+
+Tool cancellation or session shutdown interrupts pending browser work by closing the owned browser. Close only owned resources. Verified downloads and explicitly configured profile directories remain after cleanup. Do not kill an unrelated Chrome.
 
 The disposable acceptance test uses a local page, not an outside site and not
 a live profile. It navigates, reads, clicks, and fills; calls again and sees

@@ -27,6 +27,7 @@ export interface WebSurferConfig {
 	fetch: FetchConfig;
 	/** Configured downloads directory spelling, including home-relative paths. */
 	downloadsDir?: string;
+	browserProfile?: string;
 }
 
 export const CONFIG_SCHEMA_VERSION = 1;
@@ -131,7 +132,7 @@ export function loadConfig(cwd: string, configDirName = ".pi"): ConfigLoadResult
 		return { invalid: "config root must be a JSON object" };
 	}
 	const root = doc as Record<string, unknown>;
-	const unknownRoot = Object.keys(root).filter((k) => k !== "schemaVersion" && k !== "search" && k !== "fetch" && k !== "downloadsDir");
+	const unknownRoot = Object.keys(root).filter((k) => k !== "schemaVersion" && k !== "search" && k !== "fetch" && k !== "downloadsDir" && k !== "browserProfile");
 	if (unknownRoot.length > 0) return { invalid: `unknown config keys: ${unknownRoot.join(", ")}` };
 	if (root.schemaVersion !== undefined && root.schemaVersion !== CONFIG_SCHEMA_VERSION) {
 		return { invalid: `unsupported schemaVersion: ${String(root.schemaVersion)}` };
@@ -146,6 +147,10 @@ export function loadConfig(cwd: string, configDirName = ".pi"): ConfigLoadResult
 	if (root.fetch !== undefined) {
 		const problem = validateFetch(root.fetch, result.config!.fetch);
 		if (problem) return { invalid: problem };
+	}
+	if (root.browserProfile !== undefined) {
+		if (typeof root.browserProfile !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(root.browserProfile)) return { invalid: 'browserProfile must be a managed profile name, not a path' };
+		result.config!.browserProfile = root.browserProfile;
 	}
 	if (root.downloadsDir !== undefined) {
 		if (typeof root.downloadsDir !== "string" || root.downloadsDir.length === 0) {

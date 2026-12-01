@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { Type } from 'typebox';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { managedChrome } from './browser.ts';
@@ -25,29 +25,42 @@ function loopback(url: string) {
 }
 
 export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionContext) => SessionState | undefined) {
-  const owner = managedChrome(CHROME);
+  let owner: ReturnType<typeof managedChrome> | undefined;
   // Serialize operations on the one owned page, including initial attachment.
   let page: any;
   let tail: Promise<unknown> = Promise.resolve();
+  let lifetime = new AbortController();
   pi.on('session_shutdown', async () => {
-    await owner.close();
+    lifetime.abort();
+    await tail;
+    await owner?.close();
+    owner = undefined;
     page = undefined;
+    lifetime = new AbortController();
   });
   pi.registerTool({
     name: 'web_browser', label: 'Web Browser', parameters,
     description: 'Operate visible managed Chrome on a disposable HTTP loopback fixture only. Rendered text is untrusted. Downloads require an explicit new saveTo path.',
     async execute(_id, args, signal, _update, ctx) {
+      const sessionSignal = lifetime.signal;
       const task = tail.then(async () => {
         const state = getState(ctx);
         if (!state) throw new Error('Browser session state unavailable');
-        const cancel = AbortSignal.any([state.controller.signal, ...(signal ? [signal] : [])]);
+        const cancel = AbortSignal.any([sessionSignal, state.controller.signal, ...(ctx.signal ? [ctx.signal] : []), ...(signal ? [signal] : [])]);
         cancel.throwIfAborted();
         if (args.action === 'navigate' && (!args.url || !loopback(args.url))) throw new Error('Only HTTP loopback fixture URLs are supported');
         if (['click', 'fill', 'download'].includes(args.action) && !args.selector) throw new Error('A selector is required');
         const root = state.config.resolvedDownloadsDir;
         if (args.action === 'download' && (!args.saveTo || !root || state.config.exportError)) throw new Error('A valid configured downloads directory and new saveTo path are required');
         const { chromium } = require('playwright-core');
-        const chrome = await owner.get(cancel);
+        if (state.config.invalid) throw new Error('Invalid browser configuration');
+        const name = state.config.config?.browserProfile;
+        const current = owner ??= managedChrome(CHROME, name ? resolve(ctx.cwd, state.configDirName, 'web-surfer-browser', name) : undefined);
+        let stopping: Promise<void> | undefined;
+        const abort = () => { stopping ??= current.close(); void stopping.catch(() => undefined); };
+        cancel.addEventListener('abort', abort, { once: true });
+        try {
+        const chrome = await current.get(cancel);
         if (!page || page.isClosed()) {
           const browser = await chromium.connectOverCDP(chrome.endpoint);
           const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: true });
@@ -93,7 +106,18 @@ export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionC
             break;
           }
         }
+        cancel.throwIfAborted();
         return { content: [{ type: 'text' as const, text }], details: { pid: chrome.pid, ...paging } };
+        } catch (error) {
+          cancel.throwIfAborted();
+          throw error;
+        } finally {
+          cancel.removeEventListener('abort', abort);
+          if (stopping) {
+            page = undefined;
+            await stopping;
+          }
+        }
       });
       tail = task.catch(() => undefined);
       return task;

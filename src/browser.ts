@@ -1,13 +1,19 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 /** Launch only an owned browser; never discover or attach to an existing port. */
-export async function launchOwnedChrome(executable: string, signal?: AbortSignal) {
+export async function launchOwnedChrome(executable: string, signal?: AbortSignal, persistentProfile?: string) {
   signal?.throwIfAborted();
-  const profile = await mkdtemp(join(tmpdir(), 'web-surfer-chrome-'));
+  const profile = persistentProfile ?? await mkdtemp(join(tmpdir(), 'web-surfer-chrome-'));
+  const lock = `${profile}.lock`;
+  if (persistentProfile) {
+    await mkdir(profile, { recursive: true, mode: 0o700 });
+    if (await realpath(profile) !== profile) throw new Error('Managed profile path must not traverse a symlink');
+    await mkdir(lock, { mode: 0o700 });
+  }
   const child = spawn(executable, [
     `--user-data-dir=${profile}`, '--remote-debugging-address=127.0.0.1',
     '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
@@ -18,7 +24,8 @@ export async function launchOwnedChrome(executable: string, signal?: AbortSignal
   const close = () => closing ??= (async () => {
     child.kill();
     await ended;
-    await rm(profile, { recursive: true, force: true });
+    if (persistentProfile) await rmdir(lock);
+    else await rm(profile, { recursive: true, force: true });
   })();
   const lines = createInterface({ input: child.stderr });
   try {
@@ -47,12 +54,12 @@ export async function launchOwnedChrome(executable: string, signal?: AbortSignal
 }
 
 /** Serialize first use and reuse the same owned CDP endpoint until shutdown. */
-export function managedChrome(executable: string) {
+export function managedChrome(executable: string, profile?: string) {
   let owned: ReturnType<typeof launchOwnedChrome> | undefined;
   return {
     async get(signal?: AbortSignal) {
       signal?.throwIfAborted();
-      const attempt = owned ??= launchOwnedChrome(executable, signal);
+      const attempt = owned ??= launchOwnedChrome(executable, signal, profile);
       try {
         const chrome = await attempt;
         if (chrome.exited()) throw new Error('Owned Chrome exited; close it before starting another');
