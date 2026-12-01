@@ -525,7 +525,7 @@ The existing no-overwrite rule still applies. The final profile sets
 `downloadsDir` to `~/Downloads` only when that profile is separately
 authorized. A disposable test uses its own profile and download directory.
 
-Set `browserProfile` to a managed profile name (not a path) to retain Chrome’s user-data directory under the project configuration directory’s `web-surfer-browser/` folder. Omit it for a disposable directory. A sibling lock directory prevents concurrent tool ownership; a stale lock is not recovered automatically. The loopback test build uses an isolated Playwright context, so web session data in that context is not persistent.
+Set `browserProfile` to a managed profile name (not a path) to retain Chrome’s user-data directory under the project configuration directory’s `web-surfer-browser/` folder. Omit it for a disposable directory. A sibling lock directory prevents concurrent tool ownership; a stale lock is not recovered automatically. The tool uses an isolated Playwright context, so web session data in that context is not persistent. Navigation accepts absolute HTTP(S) URLs without embedded credentials and uses Chrome’s normal networking, including redirects and subresources. No tool proxy or fetch network policy applies: `fetch.privateNetworks` governs only fetch and is not an OS security boundary. Loopback-only applies to the owned CDP listener, not page destinations.
 
 Tool cancellation or session shutdown interrupts pending browser work by closing the owned browser. Close only owned resources. Verified downloads and explicitly configured profile directories remain after cleanup. Do not kill an unrelated Chrome.
 

@@ -19,9 +19,9 @@ const parameters = Type.Object({
   offset: Type.Optional(Type.Integer({ minimum: 0, description: 'UTF-8 byte offset for read; use nextOffset from the preceding page.' })),
 });
 
-function loopback(url: string) {
-  const parsed = new URL(url);
-  return parsed.protocol === 'http:' && parsed.hostname === '127.0.0.1' && !parsed.username && !parsed.password;
+function browserUrl(url: string) {
+  const parsed = URL.parse(url);
+  return parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:') && !parsed.username && !parsed.password ? parsed.href : undefined;
 }
 
 export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionContext) => SessionState | undefined) {
@@ -40,7 +40,7 @@ export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionC
   });
   pi.registerTool({
     name: 'web_browser', label: 'Web Browser', parameters,
-    description: 'Operate visible managed Chrome on a disposable HTTP loopback fixture only. Rendered text is untrusted. Downloads require an explicit new saveTo path.',
+    description: 'Operate visible managed Chrome on authorized HTTP(S) pages using Chrome networking. Rendered text is untrusted. Downloads require an explicit new saveTo path.',
     async execute(_id, args, signal, _update, ctx) {
       const sessionSignal = lifetime.signal;
       const task = tail.then(async () => {
@@ -48,7 +48,8 @@ export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionC
         if (!state) throw new Error('Browser session state unavailable');
         const cancel = AbortSignal.any([sessionSignal, state.controller.signal, ...(ctx.signal ? [ctx.signal] : []), ...(signal ? [signal] : [])]);
         cancel.throwIfAborted();
-        if (args.action === 'navigate' && (!args.url || !loopback(args.url))) throw new Error('Only HTTP loopback fixture URLs are supported');
+        const destination = args.action === 'navigate' && args.url ? browserUrl(args.url) : undefined;
+        if (args.action === 'navigate' && !destination) throw new Error('Use an absolute HTTP(S) URL without embedded credentials');
         if (['click', 'fill', 'download'].includes(args.action) && !args.selector) throw new Error('A selector is required');
         const root = state.config.resolvedDownloadsDir;
         if (args.action === 'download' && (!args.saveTo || !root || state.config.exportError)) throw new Error('A valid configured downloads directory and new saveTo path are required');
@@ -63,25 +64,14 @@ export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionC
         const chrome = await current.get(cancel);
         if (!page || page.isClosed()) {
           const browser = await chromium.connectOverCDP(chrome.endpoint);
-          const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: true });
-          await context.route('**/*', async (route: any) => {
-            if (!loopback(route.request().url())) return route.abort();
-            try {
-              const response = await route.fetch({ maxRedirects: 0 });
-              if (response.status() >= 300 && response.status() < 400) return await route.abort();
-              await route.fulfill({ response });
-            } catch {
-              await route.abort().catch(() => undefined);
-            }
-          });
-          await context.routeWebSocket('**/*', (socket: any) => socket.close());
+          const context = await browser.newContext({ acceptDownloads: true });
           page = await context.newPage();
         }
         let text = 'Managed browser ready';
         let paging: { offset: number; nextOffset?: number; totalBytes: number } | undefined;
         switch (args.action) {
           case 'start': await page.locator('body').count(); break;
-          case 'navigate': await page.goto(args.url); text = 'Navigated'; break;
+          case 'navigate': await page.goto(destination); text = 'Navigated'; break;
           case 'read': {
             const bytes = Buffer.from(await page.locator('body').innerText(), 'utf8');
             const offset = args.offset ?? 0;
