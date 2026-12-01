@@ -567,7 +567,7 @@ async function performSaveTo(
 	return performSaveToImpl(relative, effectiveDownloadsRoot(env), configDir, env.boundary, sourceBytes,env.signal);
 }
 
-async function performSaveToImpl(
+export async function performSaveToImpl(
 	saveTo: string | undefined,
 	downloadsRoot: string,
 	configDir: string,
