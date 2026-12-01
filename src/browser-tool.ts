@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Type } from 'typebox';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { managedChrome } from './browser.ts';
+import { DEFAULT_CONFIG } from './config.ts';
 import { performSaveToImpl } from './fetchcore.ts';
 import type { SessionState } from './tools.ts';
 
@@ -15,6 +16,7 @@ const parameters = Type.Object({
   selector: Type.Optional(Type.String()),
   text: Type.Optional(Type.String()),
   saveTo: Type.Optional(Type.String()),
+  offset: Type.Optional(Type.Integer({ minimum: 0, description: 'UTF-8 byte offset for read; use nextOffset from the preceding page.' })),
 });
 
 function loopback(url: string) {
@@ -63,10 +65,23 @@ export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionC
           page = await context.newPage();
         }
         let text = 'Managed browser ready';
+        let paging: { offset: number; nextOffset?: number; totalBytes: number } | undefined;
         switch (args.action) {
           case 'start': await page.locator('body').count(); break;
           case 'navigate': await page.goto(args.url); text = 'Navigated'; break;
-          case 'read': text = `Untrusted rendered page text:\n${(await page.locator('body').innerText()).slice(0, 8000)}`; break;
+          case 'read': {
+            const bytes = Buffer.from(await page.locator('body').innerText(), 'utf8');
+            const offset = args.offset ?? 0;
+            const continuation = (index: number) => (bytes[index] & 0xc0) === 0x80;
+            if (!Number.isSafeInteger(offset) || offset < 0 || offset > bytes.length || continuation(offset)) throw new Error('Invalid UTF-8 page offset');
+            const budget = state.config.config?.fetch.chunkBytes ?? DEFAULT_CONFIG.fetch.chunkBytes;
+            let end = Math.min(offset + budget, bytes.length);
+            while (end > offset && continuation(end)) end--;
+            if (end === offset && offset < bytes.length) throw new Error('The configured page budget cannot fit the next UTF-8 character');
+            paging = { offset, nextOffset: end < bytes.length ? end : undefined, totalBytes: bytes.length };
+            text = `Untrusted rendered page text (${offset}–${end} of ${bytes.length} bytes${paging.nextOffset === undefined ? '' : `; next offset ${paging.nextOffset}`}):\n${bytes.subarray(offset, end).toString('utf8')}`;
+            break;
+          }
           case 'click': await page.locator(args.selector).click(); text = 'Clicked'; break;
           case 'fill': await page.locator(args.selector).fill(args.text ?? ''); text = 'Filled'; break;
           case 'download': {
@@ -78,7 +93,7 @@ export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionC
             break;
           }
         }
-        return { content: [{ type: 'text' as const, text }], details: { pid: chrome.pid } };
+        return { content: [{ type: 'text' as const, text }], details: { pid: chrome.pid, ...paging } };
       });
       tail = task.catch(() => undefined);
       return task;
