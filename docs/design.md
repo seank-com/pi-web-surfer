@@ -1,10 +1,10 @@
 # Web surfer
 
-`web_fetch` and `web_search` for Pi. `web_fetch` downloads a URL (or reads a
-local file) into a protected temporary artifact and serves bounded pages without
-re-downloading; `web_search` searches the web via Google grounding with a
-keyless DuckDuckGo fallback. This document is the product contract the package
-implements.
+`web_fetch` and `web_search` for Pi, plus an explicit `web_browser` for visible
+local Chrome. `web_fetch` downloads a URL (or reads a local file) into a
+protected temporary artifact and serves bounded pages without re-downloading;
+`web_search` searches the web via Google grounding with a keyless DuckDuckGo
+fallback. This document is the product contract the package implements.
 
 Cache placement and `saveTo` use the active pi-markdown-datastore public v1
 ownership API when that service is installed, configured, and ready. A missing
@@ -504,6 +504,44 @@ than buffering it without limit; the decoded-response cap is 1 MiB.
 A source-count limit alone does not bound generated answer text; the complete
 model-facing text bound includes attribution, warnings and omission disclosures.
 
+## web_browser
+
+`web_browser` is the interactive tool. It does not replace `web_fetch` or
+`web_search`, and it does not start at load, session start, or from a
+LaunchAgent. Chrome starts or is reused only when the tool is called.
+
+The browser is visible local Chrome. Debugging stays on loopback. The owned
+profile is a configured managed profile whose user-data directory is not the
+personal default. Do not attach to an unknown process, a mismatched port, or
+the signed-in personal profile. Ready means Playwright can operate a tab in
+that owned browser, not merely that a port answered.
+
+A later call reuses that same managed browser and profile. It does not launch
+a second one. The tool can navigate, read rendered content, click, fill a
+field, and download. Rendered page text is untrusted. A download is verified
+only when the final file is in the configured `downloadsDir`, at the reported
+path, with the expected bytes. A Playwright staging path is not that file.
+The existing no-overwrite rule still applies. The final profile sets
+`downloadsDir` to `~/Downloads` only when that profile is separately
+authorized. A disposable test uses its own profile and download directory.
+
+Close only resources the test or the tool owns. A verified download remains
+after that close. Do not kill an unrelated Chrome.
+
+The disposable acceptance test uses a local page, not an outside site and not
+a live profile. It navigates, reads, clicks, and fills; calls again and sees
+the same browser; downloads a known file and checks its path and bytes.
+
+The first separately authorized live task is a public comparison of the Monroe
+hotel totals, including taxes and fees, on comparable cancellation terms. Do
+not book or sign in. An access block is reported. It is not a prompt to switch
+profiles or work around the block.
+
+Peekaboo is deferred. It is an explicit follow-up for a native dialog
+Playwright cannot reach, not a fallback and not a second way to drive the
+page. Signed-in ChatGPT, profile migration, and live deployment are outside
+this slice.
+
 ## Failures and cancellation
 
 **Result convention:** expected failures return one model-readable
@@ -591,7 +629,8 @@ own fixed values; project configuration owns its documented overrides.
 
 | Restriction | Why (what failure does it prevent) |
 | --- | --- |
-| `downloadsDir` export root, default `<project>/downloads`, created at startup | Gives user-facing exports an explicit destination rather than interpreting save paths against cwd. The default remains inside the project; cwd is not a new OS security boundary. Approved by issues #8 and #5. Implemented in `src/config.ts` and `src/fetchcore.ts`. |
+| `downloadsDir` export root, default `<project>/downloads`, created at startup | Gives user-facing exports an explicit destination rather than interpreting save paths against cwd. The default remains inside the project; cwd is not a new OS security boundary. Approved by issues #8 and #5. Implemented in `src/config.ts` and `src/fetchcore.ts`. Browser downloads use this same directory. `~/Downloads` is an explicit setting for a separately authorized final profile, not a new default. Approved for that profile by issue #6. |
+| Managed Chrome starts only on an explicit `web_browser` call; debugging is loopback-only; the profile is a configured non-default user-data directory; unknown, mismatched, and personal-default browsers are refused; Peekaboo is not a fallback | Prevents a resident browser, a wildcard debug port, and attachment to a signed-in profile. Approved by issue #6. The implementation file is not named here until it is in the tree. |
 | Relative and contained-absolute `saveTo` only; symlink traversal and overwrite refused; protected config directory refused | Prevents export escape and clobbering durable configuration. Approved by issue #8, retaining the earlier symlink, no-overwrite, and config-path rules. |
 | Ready policy-v1 datastore ownership checked before fetch work and again at publication; no reply and `CONFIG_MISSING` do not block; other public policy errors block affected fetch/export | Prevents unvalidated writes into configured stores without making standalone or genuinely unconfigured use fail closed. Approved by issue #5. |
 | External response cap default 1 MiB, ceiling 64 MiB; page budget default 51,200, ceiling 256,000; redirects default 5; search results 1-10; search text 51,200 bytes; artifact retention 1 hour; template depth 3 | Existing product bounds in this document. Owner approval for retaining each numeric bound is not restated in issues #5 or #8. Flagged, not changed. |
