@@ -525,7 +525,7 @@ The existing no-overwrite rule still applies. The final profile sets
 `downloadsDir` to `~/Downloads` only when that profile is separately
 authorized. A disposable test uses its own profile and download directory.
 
-Set `browserProfile` to a managed profile name (not a path) to retain Chrome’s user-data directory under the project configuration directory’s `web-surfer-browser/` folder. Omit it for a disposable directory. A sibling lock directory prevents concurrent tool ownership; a stale lock is not recovered automatically. The tool uses an isolated Playwright context, so web session data in that context is not persistent. Navigation accepts absolute HTTP(S) URLs without embedded credentials and uses Chrome’s normal networking, including redirects and subresources. No tool proxy or fetch network policy applies: `fetch.privateNetworks` governs only fetch and is not an OS security boundary. Loopback-only applies to the owned CDP listener, not page destinations.
+Set `browserProfile` to a managed profile name (not a path) to retain Chrome’s user-data directory under the project configuration directory’s `web-surfer-browser/` folder. Omit it for a disposable directory. A sibling lock directory prevents concurrent tool ownership; a stale lock is not recovered automatically. The tool uses an isolated Playwright context, so web session data in that context is not persistent. Navigation accepts absolute HTTP(S) URLs without embedded credentials and uses Chrome’s normal networking, including redirects and subresources. `web_browser` adds no network policy beyond the OS security boundary. Loopback-only applies to the owned CDP listener, not page destinations.
 
 Tool cancellation or session shutdown interrupts pending browser work by closing the owned browser. Close only owned resources. Verified downloads and explicitly configured profile directories remain after cleanup. Do not kill an unrelated Chrome.
 
@@ -537,11 +537,6 @@ The first separately authorized live task is a public comparison of the Monroe
 hotel totals, including taxes and fees, on comparable cancellation terms. Do
 not book or sign in. An access block is reported. It is not a prompt to switch
 profiles or work around the block.
-
-Peekaboo is deferred. It is an explicit follow-up for a native dialog
-Playwright cannot reach, not a fallback and not a second way to drive the
-page. Signed-in ChatGPT, profile migration, and live deployment are outside
-this slice.
 
 ## Failures and cancellation
 
@@ -631,7 +626,7 @@ own fixed values; project configuration owns its documented overrides.
 | Restriction | Why (what failure does it prevent) |
 | --- | --- |
 | `downloadsDir` export root, default `<project>/downloads`, created at startup | Gives user-facing exports an explicit destination rather than interpreting save paths against cwd. The default remains inside the project; cwd is not a new OS security boundary. Approved by issues #8 and #5. Implemented in `src/config.ts` and `src/fetchcore.ts`. Browser downloads use this same directory. `~/Downloads` is an explicit setting for a separately authorized final profile, not a new default. Approved for that profile by issue #6. |
-| Managed Chrome starts only on an explicit `web_browser` call; debugging is loopback-only; the profile is a configured non-default user-data directory; unknown, mismatched, and personal-default browsers are refused; Peekaboo is not a fallback | Prevents a resident browser, a wildcard debug port, and attachment to a signed-in profile. Approved by issue #6. The implementation file is not named here until it is in the tree. |
+| `src/browser.ts` and `src/browser-tool.ts` launch Chrome on explicit request, expose CDP only on loopback, and attach only to the owned browser. The tool selects a managed user-data directory, named by project configuration or disposable. | Issue #6 approves explicit launch, local debugging, and owned profiles. Separately, [Chrome 136 and later](https://developer.chrome.com/blog/remote-debugging-port?hl=en) ignore the remote-debugging flags for Chrome's standard user-data directory. A separate directory supports CDP and keeps the everyday browsing session separate. |
 | Relative and contained-absolute `saveTo` only; symlink traversal and overwrite refused; protected config directory refused | Prevents export escape and clobbering durable configuration. Approved by issue #8, retaining the earlier symlink, no-overwrite, and config-path rules. |
 | Ready policy-v1 datastore ownership checked before fetch work and again at publication; no reply and `CONFIG_MISSING` do not block; other public policy errors block affected fetch/export | Prevents unvalidated writes into configured stores without making standalone or genuinely unconfigured use fail closed. Approved by issue #5. |
 | External response cap default 1 MiB, ceiling 64 MiB; page budget default 51,200, ceiling 256,000; redirects default 5; search results 1-10; search text 51,200 bytes; artifact retention 1 hour; template depth 3 | Existing product bounds in this document. Owner approval for retaining each numeric bound is not restated in issues #5 or #8. Flagged, not changed. |
