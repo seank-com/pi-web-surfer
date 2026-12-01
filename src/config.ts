@@ -162,9 +162,7 @@ export function loadConfig(cwd: string, configDirName = ".pi"): ConfigLoadResult
 	return result;
 }
 
-export function defaultDownloadsDir(cwd: string): string {
-	return path.join(cwd, "downloads");
-}
+export const DEFAULT_DOWNLOADS_DIR = "~/Downloads";
 
 /** Resolve a configured path. Home-relative spellings use the process home directory. */
 export function resolveConfiguredPath(value: string, cwd: string): string {
@@ -174,7 +172,7 @@ export function resolveConfiguredPath(value: string, cwd: string): string {
 
 /**
  * Ordinary startup: create missing config/download directories, persist an
- * absent downloadsDir as <project>/downloads, and check that the effective
+ * absent downloadsDir as ~/Downloads, and check that the effective
  * directory can be accessed. Malformed config is not overwritten.
  */
 export function initializeDownloads(cwd: string, configDirName = ".pi"): ConfigLoadResult {
@@ -194,7 +192,7 @@ export function initializeDownloads(cwd: string, configDirName = ".pi"): ConfigL
 		exists = false;
 	}
 	if (!exists || loaded.config.downloadsDir === undefined) {
-		const spelling = defaultDownloadsDir(cwd);
+		const spelling = DEFAULT_DOWNLOADS_DIR;
 		try {
 			persistDownloadsDir(cwd, configDirName, spelling, exists);
 		} catch (error) {

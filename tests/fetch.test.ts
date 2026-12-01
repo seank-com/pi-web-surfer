@@ -137,7 +137,7 @@ function projectDir(): { dir: string; cleanup: () => void } {
 function makeEnv(dir: string, overrides: Partial<FetchEnvironment> = {}): FetchEnvironment {
 	return {
 		cwd: dir,
-		config: { config: structuredClone(DEFAULT_CONFIG) },
+		config: { config: structuredClone(DEFAULT_CONFIG), resolvedDownloadsDir: path.join(dir, "downloads") },
 		boundary: { available: true, roots: [] },
 		lock: new KeyLock(),
 		...overrides,
@@ -555,7 +555,13 @@ test("auto search falls back to DuckDuckGo with the loud warning", async (t) => 
 
 test("session boundary discovery is optional when absent and blocks incompatible replies", async (t) => {
 	const { dir, cleanup } = projectDir();
-	t.after(() => cleanup());
+	const previous = process.env.HOME;
+	process.env.HOME = path.join(dir, "home");
+	t.after(() => {
+		if (previous === undefined) delete process.env.HOME;
+		else process.env.HOME = previous;
+		cleanup();
+	});
 
 	// A responder that reports one root.
 	const store = path.join(dir, "notes");
@@ -583,8 +589,8 @@ test("session boundary discovery is optional when absent and blocks incompatible
 	const silentBus: EventBusLike = { emit: () => {}, on: () => () => {} };
 	const absent = await createSessionState({ cwd: dir, events: silentBus });
 	assert.equal((await absent.boundary.inspect!()).mode, "absent");
-	assert.equal(absent.config.resolvedDownloadsDir, path.join(dir, "downloads"));
-	assert.equal(existsSync(path.join(dir, "downloads")), true);
+	assert.equal(absent.config.resolvedDownloadsDir, path.join(dir, "home", "Downloads"));
+	assert.equal(existsSync(path.join(dir, "home", "Downloads")), true);
 
 	const incompatibleBus: EventBusLike = {
 		emit(type, data) {

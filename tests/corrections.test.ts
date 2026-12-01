@@ -15,6 +15,7 @@ import { htmlToMarkdown } from "../src/extract.ts";
 import { createSessionState, registerWebSurferSession, registerWebSurferTools } from "../src/tools.ts";
 const root = await realpath(await mkdtemp(join(tmpdir(), "web-corrections-")));
 process.env.TMPDIR = join(root, "tmp");
+process.env.HOME = join(root, "home");
 await mkdir(process.env.TMPDIR, { mode: 0o700 });
 after(() => rm(root, { recursive: true, force: true }));
 async function fixture(t: test.TestContext) {
@@ -60,7 +61,7 @@ async function fixture(t: test.TestContext) {
 		count: () => requests,
 		env: {
 			cwd,
-			config: { config: structuredClone(DEFAULT_CONFIG) },
+			config: { config: structuredClone(DEFAULT_CONFIG), resolvedDownloadsDir: join(cwd, "downloads") },
 			boundary: { available: true, roots: [] as string[] },
 			lock: new KeyLock(),
 		},

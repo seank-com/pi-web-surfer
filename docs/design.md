@@ -130,7 +130,7 @@ visible. Configuration is loaded as a complete document, not partially applied.
 ```
 
 `downloadsDir` is the export root. When the key is absent, startup persists
-`<project>/downloads` and creates that directory. An explicit value, including a
+`~/Downloads` and creates that directory if missing. An explicit value, including a
 home-relative path such as `~/Downloads/example`, is preserved. Missing download
 directories are created during startup and must be accessible. A malformed or
 unreadable configuration is not overwritten with this default. Failure to create
@@ -521,9 +521,7 @@ a second one. The tool can navigate, read rendered content, click, fill a
 field, and download. Rendered page text is untrusted. A download is verified
 only when the final file is in the configured `downloadsDir`, at the reported
 path, with the expected bytes. A Playwright staging path is not that file.
-The existing no-overwrite rule still applies. The final profile sets
-`downloadsDir` to `~/Downloads` only when that profile is separately
-authorized. A disposable test uses its own profile and download directory.
+The existing no-overwrite rule still applies. Downloads use `~/Downloads` by default; a disposable test uses its own profile and explicitly sets its download directory.
 
 Set `browserProfile` to a managed profile name (not a path) to retain Chrome’s user-data directory under the project configuration directory’s `web-surfer-browser/` folder. Omit it for a disposable directory. A sibling lock directory prevents concurrent tool ownership; a stale lock is not recovered automatically. The tool uses an isolated Playwright context, so web session data in that context is not persistent. Navigation accepts absolute HTTP(S) URLs without embedded credentials and uses Chrome’s normal networking, including redirects and subresources. `web_browser` adds no network policy beyond the OS security boundary. Loopback-only applies to the owned CDP listener, not page destinations.
 
@@ -625,7 +623,7 @@ own fixed values; project configuration owns its documented overrides.
 
 | Restriction | Why (what failure does it prevent) |
 | --- | --- |
-| `downloadsDir` export root, default `<project>/downloads`, created at startup | Gives user-facing exports an explicit destination rather than interpreting save paths against cwd. The default remains inside the project; cwd is not a new OS security boundary. Approved by issues #8 and #5. Implemented in `src/config.ts` and `src/fetchcore.ts`. Browser downloads use this same directory. `~/Downloads` is an explicit setting for a separately authorized final profile, not a new default. Approved for that profile by issue #6. |
+| `downloadsDir` export root, default `~/Downloads`, created at startup | Gives browser downloads and fetch exports a common destination. Issues #8 and #5 approved the export-root policy; issue #6 records the approved home-relative default. Project configuration can override it. Implemented in `src/config.ts` and `src/fetchcore.ts`. |
 | `src/browser.ts` and `src/browser-tool.ts` launch Chrome on explicit request, expose CDP only on loopback, and attach only to the owned browser. The tool selects a managed user-data directory, named by project configuration or disposable. | Issue #6 approves explicit launch, local debugging, and owned profiles. Separately, [Chrome 136 and later](https://developer.chrome.com/blog/remote-debugging-port?hl=en) ignore the remote-debugging flags for Chrome's standard user-data directory. A separate directory supports CDP and keeps the everyday browsing session separate. |
 | Relative and contained-absolute `saveTo` only; symlink traversal and overwrite refused; protected config directory refused | Prevents export escape and clobbering durable configuration. Approved by issue #8, retaining the earlier symlink, no-overwrite, and config-path rules. |
 | Ready policy-v1 datastore ownership checked before fetch work and again at publication; no reply and `CONFIG_MISSING` do not block; other public policy errors block affected fetch/export | Prevents unvalidated writes into configured stores without making standalone or genuinely unconfigured use fail closed. Approved by issue #5. |

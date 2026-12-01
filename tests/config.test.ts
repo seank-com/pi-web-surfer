@@ -176,17 +176,21 @@ test("symlinked config is rejected (unsafe file type)", () => {
 
 test("absent downloadsDir is persisted and the directory is created", () => {
 	const { dir, cleanup } = project();
+	const previous = process.env.HOME;
+	process.env.HOME = path.join(dir, "home");
 	try {
 		writeConfigFixture(dir, { schemaVersion: CONFIG_SCHEMA_VERSION, search: { backend: "duckduckgo" } });
 		const result = initializeDownloads(dir);
 		assert.equal(result.invalid, undefined);
 		assert.equal(result.exportError, undefined);
-		assert.equal(result.resolvedDownloadsDir, path.join(dir, "downloads"));
+		assert.equal(result.resolvedDownloadsDir, path.join(dir, "home", "Downloads"));
 		const saved = JSON.parse(readFileSync(path.join(dir, ".pi", "web-surfer", "config.json"), "utf8"));
 		assert.equal(saved.search.backend, "duckduckgo");
-		assert.equal(saved.downloadsDir, path.join(dir, "downloads"));
-		assert.equal(lstatSync(path.join(dir, "downloads")).isDirectory(), true);
+		assert.equal(saved.downloadsDir, "~/Downloads");
+		assert.equal(lstatSync(path.join(dir, "home", "Downloads")).isDirectory(), true);
 	} finally {
+		if (previous === undefined) delete process.env.HOME;
+		else process.env.HOME = previous;
 		cleanup();
 	}
 });

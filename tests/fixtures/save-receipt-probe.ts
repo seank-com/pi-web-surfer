@@ -9,7 +9,9 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 // public policy-protocol responder is synthetic; real companion orders have
 // separate integration coverage.
 const root=await realpath(await mkdtemp(join(tmpdir(),'web-save-receipts-')));
-const previousTmp=process.env.TMPDIR;
+const previousTmp=process.env.TMPDIR,previousHome=process.env.HOME;
+process.env.HOME=join(root,'home');
+const downloads=join(process.env.HOME,'Downloads');
 process.env.TMPDIR=join(root,'tmp');await mkdir(process.env.TMPDIR);
 const cwd=join(root,'project');await mkdir(cwd);
 const handlers=new Map<string,any>(),tools=new Map<string,any>(),listeners=new Map<string,Set<any>>();
@@ -46,11 +48,11 @@ try{
   const first=await fetch({path:name,view:'artifact',saveTo:'saved/'+name+'.md'});
   assert.equal(first.details.ok,true,JSON.stringify(first));
   assert.ok(text(first).includes(`[saved: saved/${name}.md; original source bytes; ${original.length} bytes]`));
-  assert.deepEqual(await readFile(join(cwd,'downloads','saved',name+'.md')),original);
+  assert.deepEqual(await readFile(join(downloads,'saved',name+'.md')),original);
   assert.ok(first.details.artifactId&&first.details.sourceArtifactId);
   assert.notEqual(first.details.artifactId,first.details.sourceArtifactId);
   const second=await fetch({artifactId:first.details.artifactId,view:'artifact',saveTo:'text/'+name+'.md'});
-  const converted=await readFile(join(cwd,'downloads','text',name+'.md'));
+  const converted=await readFile(join(downloads,'text',name+'.md'));
   assert.equal(second.details.savedPath,'text/'+name+'.md');
   assert.ok(text(second).includes(`[saved: text/${name}.md; converted artifact bytes; ${converted.length} bytes]`));
   assert.ok(converted.toString().includes(name.endsWith('pdf')?'PDF-END-COMPLETE':'DOCX fixture source complete.'));
@@ -58,7 +60,7 @@ try{
   assert.deepEqual(second.details.provenance,first.details.provenance);
   const pinnedOriginal=await fetch({artifactId:first.details.sourceArtifactId,mode:'raw',view:'artifact',saveTo:'raw/'+name});
   assert.ok(text(pinnedOriginal).includes(`[saved: raw/${name}; original source bytes; ${original.length} bytes]`));
-  assert.deepEqual(await readFile(join(cwd,'downloads','raw',name)),original);
+  assert.deepEqual(await readFile(join(downloads,'raw',name)),original);
   for(const saveTo of ['text/'+name+'.md',join(cwd,'absolute-'+name)]){
    const failed=await fetch({artifactId:first.details.artifactId,view:'artifact',saveTo});
    assert.equal(failed.details.savedPath,undefined);
@@ -71,5 +73,6 @@ try{
 }finally{
  await handlers.get('session_shutdown')?.({}, {cwd});
  if(previousTmp===undefined)delete process.env.TMPDIR;else process.env.TMPDIR=previousTmp;
+ if(previousHome===undefined)delete process.env.HOME;else process.env.HOME=previousHome;
  await rm(root,{recursive:true,force:true});
 }
