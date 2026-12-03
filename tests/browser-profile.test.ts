@@ -1,0 +1,98 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { discoverDatastoreBoundary } from "../src/policy.ts";
+import { DEFAULT_CONFIG } from "../src/config.ts";
+import { registerBrowserTool } from "../src/browser-tool.ts";
+import { launchOwnedChrome } from "../src/browser.ts";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { SessionState } from "../src/tools.ts";
+
+const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+
+function listen(): Promise<{ url: string; close: () => Promise<void> }> {
+	const server = createServer((req, res) => {
+		if (req.url === "/set") {
+			res.setHeader("Set-Cookie", "fixture=shared; Path=/; Max-Age=3600");
+			res.end("set");
+			return;
+		}
+		if (req.url === "/read") {
+			res.end(req.headers.cookie ?? "");
+			return;
+		}
+		if (req.url === "/file") {
+			res.setHeader("Content-Type", "text/html");
+			res.end('<a id="dl" href="/bytes" download>download</a>');
+			return;
+		}
+		res.setHeader("Content-Disposition", "attachment; filename=fixture.bin");
+		res.end(Buffer.from("shared-bytes"));
+	});
+	return new Promise((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", () => {
+			const address = server.address();
+			if (!address || typeof address === "string") throw new Error("fixture server has no port");
+			resolve({ url: `http://127.0.0.1:${address.port}`, close: () => new Promise((done) => server.close(() => done())) });
+		});
+	});
+}
+
+function session(cwd: string, profile: string, downloads: string): SessionState {
+	return {
+		config: { config: { ...DEFAULT_CONFIG, browserProfile: profile, downloadsDir: downloads }, resolvedDownloadsDir: downloads },
+		boundary: discoverDatastoreBoundary(undefined),
+		controller: new AbortController(),
+		configDirName: ".pi",
+		lock: {} as SessionState["lock"],
+		searcher: {} as SessionState["searcher"],
+	};
+}
+
+function tool(state: SessionState, cwd: string) {
+	let registered: { execute: (...args: any[]) => Promise<any> } | undefined;
+	const pi = { on() {}, registerTool(def: { execute: (...args: any[]) => Promise<any> }) { registered = def; } } as unknown as ExtensionAPI;
+	registerBrowserTool(pi, () => state);
+	const ctx = { cwd } as ExtensionContext;
+	return (args: Record<string, unknown>) => registered!.execute("1", args, undefined, undefined, ctx);
+}
+
+test("shared profile keeps a fixture cookie across projects and a download uses the common root", { timeout: 120000 }, async () => {
+	const root = await mkdtemp(join(tmpdir(), "web-surfer-shared-"));
+	const profile = join(root, "profile");
+	const downloads = join(root, "downloads");
+	const projectA = join(root, "a");
+	const projectB = join(root, "b");
+	const fixture = await listen();
+	const first = tool(session(projectA, profile, downloads), projectA);
+	const second = tool(session(projectB, profile, downloads), projectB);
+	try {
+		await first({ action: "navigate", url: `${fixture.url}/set` });
+		await assert.rejects(second({ action: "start" }), /already owned/);
+		await first({ action: "close" });
+		await second({ action: "navigate", url: `${fixture.url}/read` });
+		const read = await second({ action: "read" });
+		assert.match(read.content[0].text, /fixture=shared/);
+		await second({ action: "navigate", url: `${fixture.url}/file` });
+		await second({ action: "download", selector: "#dl", saveTo: "fixture.bin" });
+		assert.equal(await readFile(join(downloads, "fixture.bin"), "utf8"), "shared-bytes");
+		await second({ action: "close" });
+	} finally {
+		await first({ action: "close" }).catch(() => undefined);
+		await second({ action: "close" }).catch(() => undefined);
+		await fixture.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("disposable Chrome close removes its temporary profile", { timeout: 60000 }, async () => {
+	const chrome = await launchOwnedChrome(CHROME);
+	assert.equal(typeof chrome.pid, "number");
+	await chrome.close();
+	assert.equal(chrome.exited(), true);
+	await assert.rejects(access(chrome.profile));
+});

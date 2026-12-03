@@ -1,17 +1,17 @@
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { Type } from 'typebox';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { managedChrome } from './browser.ts';
-import { DEFAULT_CONFIG } from './config.ts';
+import { DEFAULT_CONFIG, resolveConfiguredPath } from './config.ts';
 import { performSaveToImpl } from './fetchcore.ts';
 import type { SessionState } from './tools.ts';
 
 const require = createRequire(import.meta.url);
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const parameters = Type.Object({
-  action: Type.Union([Type.Literal('start'), Type.Literal('navigate'), Type.Literal('read'), Type.Literal('click'), Type.Literal('fill'), Type.Literal('download')]),
+  action: Type.Union([Type.Literal('start'), Type.Literal('navigate'), Type.Literal('read'), Type.Literal('click'), Type.Literal('fill'), Type.Literal('download'), Type.Literal('close')]),
   url: Type.Optional(Type.String()),
   selector: Type.Optional(Type.String()),
   text: Type.Optional(Type.String()),
@@ -55,17 +55,28 @@ export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionC
         if (args.action === 'download' && (!args.saveTo || !root || state.config.exportError)) throw new Error('A valid configured downloads directory and new saveTo path are required');
         const { chromium } = require('playwright-core');
         if (state.config.invalid) throw new Error('Invalid browser configuration');
-        const name = state.config.config?.browserProfile;
-        const current = owner ??= managedChrome(CHROME, name ? resolve(ctx.cwd, state.configDirName, 'web-surfer-browser', name) : undefined);
+        const profile = state.config.config?.browserProfile ? resolveConfiguredPath(state.config.config.browserProfile, '/') : undefined;
+        const current = owner ??= managedChrome(CHROME, profile);
         let stopping: Promise<void> | undefined;
         const abort = () => { stopping ??= current.close(); void stopping.catch(() => undefined); };
         cancel.addEventListener('abort', abort, { once: true });
         try {
+        if (args.action === 'close') {
+          await current.close();
+          if (owner === current) owner = undefined;
+          page = undefined;
+          return { content: [{ type: 'text' as const, text: 'Closed managed browser' }], details: {} };
+        }
         const chrome = await current.get(cancel);
         if (!page || page.isClosed()) {
           const browser = await chromium.connectOverCDP(chrome.endpoint);
-          const context = await browser.newContext({ acceptDownloads: true });
-          page = await context.newPage();
+          const context = profile ? browser.contexts()[0] : await browser.newContext({ acceptDownloads: true });
+          if (!context) throw new Error('Owned Chrome has no persistent context');
+          chrome.setGracefulClose(async () => {
+            const session = await browser.newBrowserCDPSession();
+            await session.send('Browser.close');
+          });
+          page = context.pages()[0] ?? await context.newPage();
         }
         let text = 'Managed browser ready';
         let paging: { offset: number; nextOffset?: number; totalBytes: number } | undefined;

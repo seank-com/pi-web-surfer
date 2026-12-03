@@ -149,7 +149,10 @@ export function loadConfig(cwd: string, configDirName = ".pi"): ConfigLoadResult
 		if (problem) return { invalid: problem };
 	}
 	if (root.browserProfile !== undefined) {
-		if (typeof root.browserProfile !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(root.browserProfile)) return { invalid: 'browserProfile must be a managed profile name, not a path' };
+		if (typeof root.browserProfile !== 'string' || root.browserProfile.length === 0) return { invalid: 'browserProfile must be a shared absolute or home-relative path' };
+		if (!(root.browserProfile.startsWith('/') || root.browserProfile === '~' || root.browserProfile.startsWith('~/'))) return { invalid: 'browserProfile must be a shared absolute or home-relative path' };
+		const resolved = resolveConfiguredPath(root.browserProfile, '/');
+		if (resolved === resolveConfiguredPath('~/Library/Application Support/Google/Chrome', '/')) return { invalid: 'browserProfile must not be the personal Chrome directory' };
 		result.config!.browserProfile = root.browserProfile;
 	}
 	if (root.downloadsDir !== undefined) {

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, rmdir } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -11,8 +11,13 @@ export async function launchOwnedChrome(executable: string, signal?: AbortSignal
   const lock = `${profile}.lock`;
   if (persistentProfile) {
     await mkdir(profile, { recursive: true, mode: 0o700 });
-    if (await realpath(profile) !== profile) throw new Error('Managed profile path must not traverse a symlink');
-    await mkdir(lock, { mode: 0o700 });
+    if ((await lstat(profile)).isSymbolicLink()) throw new Error('Managed profile path must not be a symlink');
+    try {
+      await mkdir(lock, { mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('Managed profile is already owned');
+      throw error;
+    }
   }
   const child = spawn(executable, [
     `--user-data-dir=${profile}`, '--remote-debugging-address=127.0.0.1',
@@ -20,9 +25,11 @@ export async function launchOwnedChrome(executable: string, signal?: AbortSignal
     '--disable-background-networking', 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
   const ended = new Promise<void>(resolve => child.once('close', () => resolve()));
+  let requestClose: (() => Promise<void>) | undefined;
   let closing: Promise<void> | undefined;
   const close = () => closing ??= (async () => {
-    child.kill();
+    if (requestClose) await requestClose().catch(() => undefined);
+    if (!requestClose && child.exitCode === null && child.signalCode === null) child.kill();
     await ended;
     if (persistentProfile) await rmdir(lock);
     else await rm(profile, { recursive: true, force: true });
@@ -46,7 +53,14 @@ export async function launchOwnedChrome(executable: string, signal?: AbortSignal
         }
       });
     });
-    return { endpoint, pid: child.pid, close, exited: () => child.exitCode !== null || child.signalCode !== null };
+    return {
+      endpoint,
+      pid: child.pid,
+      profile,
+      close,
+      setGracefulClose(next: () => Promise<void>) { requestClose = next; },
+      exited: () => child.exitCode !== null || child.signalCode !== null,
+    };
   } catch (error) {
     await close();
     throw error;
