@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Type } from 'typebox';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { claimController, managedChrome, readManagedEndpoint, releaseController, removeManagedLock } from './browser.ts';
+import { claimController, managedChrome, readManagedEndpoint, releaseController, removeManagedLock, waitForRecordedExit, writeControlledTab } from './browser.ts';
 import { DEFAULT_CONFIG, resolveConfiguredPath } from './config.ts';
 import { performSaveToImpl } from './fetchcore.ts';
 import type { SessionState } from './tools.ts';
@@ -19,6 +19,21 @@ const parameters = Type.Object({
   offset: Type.Optional(Type.Integer({ minimum: 0, description: 'UTF-8 byte offset for read; use nextOffset from the preceding page.' })),
 });
 
+async function controlledTab(context: { newCDPSession(page: unknown): Promise<{ send(method: string): Promise<{ targetInfo: { targetId: string } }>; detach(): Promise<void> }> }, target: unknown) {
+  const session = await context.newCDPSession(target);
+  try {
+    return (await session.send('Target.getTargetInfo')).targetInfo.targetId;
+  } finally {
+    await session.detach();
+  }
+}
+
+async function pageForTab(context: { pages(): any[]; newCDPSession(page: unknown): Promise<{ send(method: string): Promise<{ targetInfo: { targetId: string } }>; detach(): Promise<void> }> } | undefined, tabId: string) {
+  for (const candidate of context?.pages() ?? []) {
+    if (await controlledTab(context!, candidate) === tabId) return candidate;
+  }
+}
+
 function browserUrl(url: string) {
   const parsed = URL.parse(url);
   return parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:') && !parsed.username && !parsed.password ? parsed.href : undefined;
@@ -28,6 +43,7 @@ export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionC
   let owner: ReturnType<typeof managedChrome> | undefined;
   // Serialize operations on the one owned page, including initial attachment.
   let page: any;
+  let connection: { browser: any; context: any } | undefined;
   let tail: Promise<unknown> = Promise.resolve();
   let lifetime = new AbortController();
   pi.on('session_shutdown', async () => {
@@ -36,6 +52,7 @@ export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionC
     await owner?.close();
     owner = undefined;
     page = undefined;
+    connection = undefined;
     lifetime = new AbortController();
   });
   pi.registerTool({
@@ -66,10 +83,14 @@ export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionC
         cancel.addEventListener('abort', abort, { once: true });
         try {
         if (args.action === 'release') {
-          if (!page || !profile) throw new Error('Not driving a shared browser');
+          if (!page || !profile || !connection) throw new Error('Not driving a shared browser');
           const { lock } = await readManagedEndpoint(profile);
+          await writeControlledTab(lock, await controlledTab(connection.context, page));
+          const browser = connection.browser;
           page = undefined;
+          connection = undefined;
           if (owner === current) owner = undefined;
+          await browser.close().catch(() => undefined);
           await releaseController(lock);
           return { content: [{ type: 'text' as const, text: 'Released managed browser without closing Chrome' }], details: {} };
         }
@@ -77,30 +98,39 @@ export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionC
           if (!profile) throw new Error('Attach requires a shared browserProfile');
           if (page && !page.isClosed()) throw new Error('Already driving the managed browser');
           const managed = await readManagedEndpoint(profile);
+          if (!managed.tab) throw new Error('Managed browser has no recorded tab');
+          let claimed = false;
+          let browser: any;
           try {
             await claimController(managed.lock);
+            claimed = true;
+            browser = await chromium.connectOverCDP(managed.endpoint);
+            const context = browser.contexts()[0];
+            const existing = await pageForTab(context, managed.tab);
+            if (!existing) throw new Error('Managed Chrome has no recorded tab');
+            page = existing;
+            connection = { browser, context };
+            const attached = {
+              async get() { return { endpoint: managed.endpoint, pid: managed.pid, setGracefulClose() {}, close: attached.close }; },
+              async close() {
+                const session = await browser.newBrowserCDPSession();
+                await session.send('Browser.close');
+                await waitForRecordedExit(managed.pid);
+                await removeManagedLock(managed.lock);
+              },
+            };
+            owner = attached as unknown as ReturnType<typeof managedChrome>;
+            claimed = false;
+            return { content: [{ type: 'text' as const, text: 'Attached to the managed browser without reloading' }], details: {} };
           } catch (error) {
+            page = undefined;
+            connection = undefined;
+            owner = undefined;
+            if (browser) await browser.close().catch(() => undefined);
+            if (claimed) await releaseController(managed.lock).catch(() => undefined);
             if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('Managed browser is already driven');
             throw error;
           }
-          const browser = await chromium.connectOverCDP(managed.endpoint);
-          const context = browser.contexts()[0];
-          const existing = context?.pages()[0];
-          if (!existing) {
-            await releaseController(managed.lock);
-            throw new Error('Managed Chrome has no tab to attach');
-          }
-          page = existing;
-          const attached = {
-            async get() { return { endpoint: managed.endpoint, pid: undefined as number | undefined, setGracefulClose() {}, close: attached.close }; },
-            async close() {
-              const session = await browser.newBrowserCDPSession();
-              await session.send('Browser.close');
-              await removeManagedLock(managed.lock);
-            },
-          };
-          owner = attached as unknown as ReturnType<typeof managedChrome>;
-          return { content: [{ type: 'text' as const, text: 'Attached to the managed browser without reloading' }], details: {} };
         }
         if (args.action === 'close') {
           await current.close();
@@ -117,7 +147,9 @@ export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionC
             const session = await browser.newBrowserCDPSession();
             await session.send('Browser.close');
           });
+          connection = { browser, context };
           page = context.pages()[0] ?? await context.newPage();
+          if (profile) await writeControlledTab((await readManagedEndpoint(profile)).lock, await controlledTab(context, page));
         }
         let text = 'Managed browser ready';
         let paging: { offset: number; nextOffset?: number; totalBytes: number } | undefined;

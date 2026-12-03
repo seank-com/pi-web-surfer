@@ -71,6 +71,7 @@ export async function launchOwnedChrome(executable: string, signal?: AbortSignal
     });
     if (persistentProfile) {
       await writeFile(join(lock, 'endpoint'), endpoint, { mode: 0o600 });
+      await writeFile(join(lock, 'pid'), String(child.pid), { mode: 0o600 });
       await claimController(lock);
     }
     return {
@@ -100,12 +101,40 @@ export async function removeManagedLock(lock: string) {
   await rm(lock, { recursive: true, force: true });
 }
 
+export async function writeControlledTab(lock: string, tabId: string) {
+  await writeFile(join(lock, 'tab'), tabId, { mode: 0o600 });
+}
+
+/** Wait until the recorded owned process has exited. Not a process search. */
+export function waitForRecordedExit(pid: number) {
+  return new Promise<void>((resolve) => {
+    const check = () => {
+      try {
+        process.kill(pid, 0);
+        setImmediate(check);
+      } catch {
+        resolve();
+      }
+    };
+    check();
+  });
+}
+
 /** Read only the endpoint recorded for this managed profile. Never scans ports. */
 export async function readManagedEndpoint(profile: string) {
   const resolved = await realpath(profile);
-  const endpoint = (await readFile(join(`${resolved}.lock`, 'endpoint'), 'utf8')).trim();
+  const lock = `${resolved}.lock`;
+  const endpoint = (await readFile(join(lock, 'endpoint'), 'utf8')).trim();
   if (!/^ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[\w-]+$/.test(endpoint)) throw new Error('Managed endpoint is invalid');
-  return { endpoint, lock: `${resolved}.lock` };
+  const pid = Number((await readFile(join(lock, 'pid'), 'utf8')).trim());
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error('Managed browser pid is invalid');
+  let tab: string | undefined;
+  try {
+    tab = (await readFile(join(lock, 'tab'), 'utf8')).trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  return { endpoint, lock, pid, tab };
 }
 
 /** Serialize first use and reuse the same owned CDP endpoint until shutdown. */

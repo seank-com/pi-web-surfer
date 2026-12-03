@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { access, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { discoverDatastoreBoundary } from "../src/policy.ts";
@@ -66,8 +67,9 @@ test("release hands the same tab to another workspace without reload", { skip: c
 	const root = await mkdtemp(join(tmpdir(), "web-surfer-handoff-"));
 	const profile = join(root, "profile");
 	const downloads = join(root, "downloads");
-	const server = createServer((_req, res) => {
+	const server = createServer((req, res) => {
 		res.setHeader("Content-Type", "text/html");
+		if (req.url?.includes("other")) { res.end("<html><body>unrelated-tab</body></html>"); return; }
 		res.end(`<!doctype html><input id="note"><div id="shown"></div><div id="boot">1</div><script>
 note.addEventListener('input', () => shown.textContent = note.value);
 if (sessionStorage.getItem('boot')) boot.textContent = String(Number(sessionStorage.getItem('boot')) + 1);
@@ -83,16 +85,24 @@ sessionStorage.setItem('boot', boot.textContent);
 	try {
 		await first({ action: "navigate", url });
 		await first({ action: "fill", selector: "#note", text: "unsaved" });
+		const { chromium } = createRequire(import.meta.url)("playwright-core");
+		const recorded = (await readFile(join(`${profile}.lock`, "endpoint"), "utf8")).trim();
+		const extra = await chromium.connectOverCDP(recorded);
+		await extra.contexts()[0].newPage().then((tab: { goto(url: string): Promise<unknown> }) => tab.goto(`${url}?other`));
+		await extra.close();
 		await first({ action: "release" });
 		await assert.rejects(first({ action: "fill", selector: "#note", text: "nope" }), /already owned/);
+		const realEndpoint = await readFile(join(`${profile}.lock`, "endpoint"), "utf8");
+		await writeFile(join(`${profile}.lock`, "endpoint"), "ws://127.0.0.1:1/devtools/browser/not-a-real-browser\n");
+		await assert.rejects(second({ action: "attach" }));
+		await writeFile(join(`${profile}.lock`, "endpoint"), realEndpoint);
 		await second({ action: "attach" });
 		const during = await second({ action: "read" });
 		assert.match(during.content[0].text, /unsaved/);
+		assert.doesNotMatch(during.content[0].text, /unrelated-tab/);
 		assert.doesNotMatch(during.content[0].text, /\n2\n/);
-		await second({ action: "release" });
-		await first({ action: "attach" });
-		const back = await first({ action: "read" });
-		assert.match(back.content[0].text, /unsaved/);
+		await second({ action: "close" });
+		await first({ action: "navigate", url });
 		await first({ action: "close" });
 		await assert.rejects(access(`${profile}.lock`));
 	} finally {
