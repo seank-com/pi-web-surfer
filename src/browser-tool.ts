@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Type } from 'typebox';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { managedChrome } from './browser.ts';
+import { claimController, managedChrome, readManagedEndpoint, releaseController, removeManagedLock } from './browser.ts';
 import { DEFAULT_CONFIG, resolveConfiguredPath } from './config.ts';
 import { performSaveToImpl } from './fetchcore.ts';
 import type { SessionState } from './tools.ts';
@@ -11,7 +11,7 @@ import type { SessionState } from './tools.ts';
 const require = createRequire(import.meta.url);
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const parameters = Type.Object({
-  action: Type.Union([Type.Literal('start'), Type.Literal('navigate'), Type.Literal('read'), Type.Literal('click'), Type.Literal('fill'), Type.Literal('download'), Type.Literal('close')]),
+  action: Type.Union([Type.Literal('start'), Type.Literal('navigate'), Type.Literal('read'), Type.Literal('click'), Type.Literal('fill'), Type.Literal('download'), Type.Literal('release'), Type.Literal('attach'), Type.Literal('close')]),
   url: Type.Optional(Type.String()),
   selector: Type.Optional(Type.String()),
   text: Type.Optional(Type.String()),
@@ -40,7 +40,7 @@ export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionC
   });
   pi.registerTool({
     name: 'web_browser', label: 'Web Browser', parameters,
-    description: 'Operate visible managed Chrome on authorized HTTP(S) pages using Chrome networking. Rendered text is untrusted. Downloads require an explicit new saveTo path.',
+    description: 'Operate visible managed Chrome on authorized HTTP(S) pages using Chrome networking. Rendered text is untrusted. Downloads require an explicit new saveTo path. release hands the same Chrome and tab to another workspace without closing it. attach reacquires that managed browser. close shuts it down.',
     async execute(_id, args, signal, _update, ctx) {
       const sessionSignal = lifetime.signal;
       const task = tail.then(async () => {
@@ -56,11 +56,52 @@ export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionC
         const { chromium } = require('playwright-core');
         if (state.config.invalid) throw new Error('Invalid browser configuration');
         const profile = state.config.config?.browserProfile ? resolveConfiguredPath(state.config.config.browserProfile, '/') : undefined;
+        if (!page && profile && args.action !== 'attach' && args.action !== 'release' && args.action !== 'close') {
+          const existing = await readManagedEndpoint(profile).then(() => true, (error: NodeJS.ErrnoException) => error.code === 'ENOENT' ? false : Promise.reject(error));
+          if (existing && !owner) throw new Error('Managed profile is already owned');
+        }
         const current = owner ??= managedChrome(CHROME, profile);
         let stopping: Promise<void> | undefined;
         const abort = () => { stopping ??= current.close(); void stopping.catch(() => undefined); };
         cancel.addEventListener('abort', abort, { once: true });
         try {
+        if (args.action === 'release') {
+          if (!page || !profile) throw new Error('Not driving a shared browser');
+          const { lock } = await readManagedEndpoint(profile);
+          page = undefined;
+          if (owner === current) owner = undefined;
+          await releaseController(lock);
+          return { content: [{ type: 'text' as const, text: 'Released managed browser without closing Chrome' }], details: {} };
+        }
+        if (args.action === 'attach') {
+          if (!profile) throw new Error('Attach requires a shared browserProfile');
+          if (page && !page.isClosed()) throw new Error('Already driving the managed browser');
+          const managed = await readManagedEndpoint(profile);
+          try {
+            await claimController(managed.lock);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('Managed browser is already driven');
+            throw error;
+          }
+          const browser = await chromium.connectOverCDP(managed.endpoint);
+          const context = browser.contexts()[0];
+          const existing = context?.pages()[0];
+          if (!existing) {
+            await releaseController(managed.lock);
+            throw new Error('Managed Chrome has no tab to attach');
+          }
+          page = existing;
+          const attached = {
+            async get() { return { endpoint: managed.endpoint, pid: undefined as number | undefined, setGracefulClose() {}, close: attached.close }; },
+            async close() {
+              const session = await browser.newBrowserCDPSession();
+              await session.send('Browser.close');
+              await removeManagedLock(managed.lock);
+            },
+          };
+          owner = attached as unknown as ReturnType<typeof managedChrome>;
+          return { content: [{ type: 'text' as const, text: 'Attached to the managed browser without reloading' }], details: {} };
+        }
         if (args.action === 'close') {
           await current.close();
           if (owner === current) owner = undefined;

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, realpath, rm, rmdir } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -46,7 +46,7 @@ export async function launchOwnedChrome(executable: string, signal?: AbortSignal
     }
     if (!graceful && child.exitCode === null && child.signalCode === null) child.kill();
     await ended;
-    if (persistentProfile) await rmdir(lock);
+    if (persistentProfile) await rm(lock, { recursive: true, force: true });
     else await rm(profile, { recursive: true, force: true });
   })();
   const lines = createInterface({ input: child.stderr });
@@ -56,6 +56,7 @@ export async function launchOwnedChrome(executable: string, signal?: AbortSignal
       signal?.addEventListener('abort', abort, { once: true });
       if (signal?.aborted) abort();
       child.once('error', reject);
+      child.on('error', () => undefined);
       lines.once('close', () => {
         signal?.removeEventListener('abort', abort);
         reject(new Error('Owned Chrome closed stderr before DevTools became ready'));
@@ -68,6 +69,10 @@ export async function launchOwnedChrome(executable: string, signal?: AbortSignal
         }
       });
     });
+    if (persistentProfile) {
+      await writeFile(join(lock, 'endpoint'), endpoint, { mode: 0o600 });
+      await claimController(lock);
+    }
     return {
       endpoint,
       pid: child.pid,
@@ -80,6 +85,27 @@ export async function launchOwnedChrome(executable: string, signal?: AbortSignal
     await close();
     throw error;
   }
+}
+
+export async function claimController(lock: string) {
+  const handle = await open(join(lock, 'controller'), 'wx', 0o600);
+  await handle.close();
+}
+
+export async function releaseController(lock: string) {
+  await unlink(join(lock, 'controller'));
+}
+
+export async function removeManagedLock(lock: string) {
+  await rm(lock, { recursive: true, force: true });
+}
+
+/** Read only the endpoint recorded for this managed profile. Never scans ports. */
+export async function readManagedEndpoint(profile: string) {
+  const resolved = await realpath(profile);
+  const endpoint = (await readFile(join(`${resolved}.lock`, 'endpoint'), 'utf8')).trim();
+  if (!/^ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[\w-]+$/.test(endpoint)) throw new Error('Managed endpoint is invalid');
+  return { endpoint, lock: `${resolved}.lock` };
 }
 
 /** Serialize first use and reuse the same owned CDP endpoint until shutdown. */

@@ -62,6 +62,49 @@ function tool(state: SessionState, cwd: string) {
 	return (args: Record<string, unknown>) => registered!.execute("1", args, undefined, undefined, ctx);
 }
 
+test("release hands the same tab to another workspace without reload", { skip: chromeUnavailable }, async () => {
+	const root = await mkdtemp(join(tmpdir(), "web-surfer-handoff-"));
+	const profile = join(root, "profile");
+	const downloads = join(root, "downloads");
+	const server = createServer((_req, res) => {
+		res.setHeader("Content-Type", "text/html");
+		res.end(`<!doctype html><input id="note"><div id="shown"></div><div id="boot">1</div><script>
+note.addEventListener('input', () => shown.textContent = note.value);
+if (sessionStorage.getItem('boot')) boot.textContent = String(Number(sessionStorage.getItem('boot')) + 1);
+sessionStorage.setItem('boot', boot.textContent);
+</script>`);
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("fixture server has no port");
+	const url = `http://127.0.0.1:${address.port}/form`;
+	const first = tool(session(join(root, "a"), profile, downloads), join(root, "a"));
+	const second = tool(session(join(root, "b"), profile, downloads), join(root, "b"));
+	try {
+		await first({ action: "navigate", url });
+		await first({ action: "fill", selector: "#note", text: "unsaved" });
+		await first({ action: "release" });
+		await assert.rejects(first({ action: "fill", selector: "#note", text: "nope" }), /already owned/);
+		await second({ action: "attach" });
+		const during = await second({ action: "read" });
+		assert.match(during.content[0].text, /unsaved/);
+		assert.doesNotMatch(during.content[0].text, /\n2\n/);
+		await second({ action: "release" });
+		await first({ action: "attach" });
+		const back = await first({ action: "read" });
+		assert.match(back.content[0].text, /unsaved/);
+		await first({ action: "close" });
+		await assert.rejects(access(`${profile}.lock`));
+	} finally {
+		await first({ action: "close" }).catch(() => undefined);
+		await second({ action: "close" }).catch(() => undefined);
+		await new Promise((done) => server.close(() => done()));
+		for (let attempt = 0; attempt < 10; attempt++) {
+			try { await rm(root, { recursive: true, force: true }); break; } catch (error) { if (attempt === 9) throw error; await new Promise((resolve) => setTimeout(resolve, 50)); }
+		}
+	}
+});
+
 test("shared profile keeps a fixture cookie across projects and a download uses the common root", { skip: chromeUnavailable }, async () => {
 	const root = await mkdtemp(join(tmpdir(), "web-surfer-shared-"));
 	const profile = join(root, "profile");
