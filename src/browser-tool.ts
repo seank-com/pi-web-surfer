@@ -89,6 +89,7 @@ export function registerBrowserTool(pi: ExtensionAPI, getState: (ctx: ExtensionC
           const browser = connection.browser;
           page = undefined;
           connection = undefined;
+          await current.releaseLauncher?.();
           if (owner === current) owner = undefined;
           await browser.close().catch(() => undefined);
           await releaseController(lock);

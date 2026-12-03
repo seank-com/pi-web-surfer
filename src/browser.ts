@@ -32,7 +32,7 @@ export async function launchOwnedChrome(executable: string, signal?: AbortSignal
     `--user-data-dir=${profile}`, '--remote-debugging-address=127.0.0.1',
     '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', 'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  ], { detached: Boolean(persistentProfile), stdio: ['ignore', 'ignore', 'pipe'] });
   const ended = new Promise<void>(resolve => child.once('close', () => resolve()));
   let requestClose: (() => Promise<void>) | undefined;
   let closing: Promise<void> | undefined;
@@ -80,6 +80,11 @@ export async function launchOwnedChrome(executable: string, signal?: AbortSignal
       profile,
       close,
       setGracefulClose(next: () => Promise<void>) { requestClose = next; },
+      releaseLauncher() {
+        lines.close();
+        child.stderr?.destroy();
+        child.unref();
+      },
       exited: () => child.exitCode !== null || child.signalCode !== null,
     };
   } catch (error) {
@@ -160,6 +165,10 @@ export function managedChrome(executable: string, profile?: string) {
       const attempt = owned;
       if (attempt) await attempt.then(chrome => chrome.close(), () => undefined);
       if (owned === attempt) owned = undefined;
+    },
+    async releaseLauncher() {
+      const attempt = owned;
+      if (attempt) await attempt.then(chrome => chrome.releaseLauncher(), () => undefined);
     },
   };
 }
