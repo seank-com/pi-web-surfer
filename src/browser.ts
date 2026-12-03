@@ -1,17 +1,26 @@
 import { spawn } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, rm, rmdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { lstat, mkdir, mkdtemp, realpath, rm, rmdir } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 /** Launch only an owned browser; never discover or attach to an existing port. */
 export async function launchOwnedChrome(executable: string, signal?: AbortSignal, persistentProfile?: string) {
   signal?.throwIfAborted();
-  const profile = persistentProfile ?? await mkdtemp(join(tmpdir(), 'web-surfer-chrome-'));
-  const lock = `${profile}.lock`;
+  let profile = persistentProfile ?? await mkdtemp(join(tmpdir(), 'web-surfer-chrome-'));
   if (persistentProfile) {
     await mkdir(profile, { recursive: true, mode: 0o700 });
     if ((await lstat(profile)).isSymbolicLink()) throw new Error('Managed profile path must not be a symlink');
+    profile = await realpath(profile);
+    const defaultPath = join(homedir(), 'Library/Application Support/Google/Chrome');
+    const personal = await realpath(defaultPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return defaultPath;
+      throw error;
+    });
+    if (profile === personal) throw new Error('Managed profile must not be the personal Chrome directory');
+  }
+  const lock = `${profile}.lock`;
+  if (persistentProfile) {
     try {
       await mkdir(lock, { mode: 0o700 });
     } catch (error) {
@@ -28,8 +37,14 @@ export async function launchOwnedChrome(executable: string, signal?: AbortSignal
   let requestClose: (() => Promise<void>) | undefined;
   let closing: Promise<void> | undefined;
   const close = () => closing ??= (async () => {
-    if (requestClose) await requestClose().catch(() => undefined);
-    if (!requestClose && child.exitCode === null && child.signalCode === null) child.kill();
+    let graceful = false;
+    if (requestClose && child.exitCode === null && child.signalCode === null) {
+      try {
+        await requestClose();
+        graceful = true;
+      } catch { /* Fall back to terminating only the owned child. */ }
+    }
+    if (!graceful && child.exitCode === null && child.signalCode === null) child.kill();
     await ended;
     if (persistentProfile) await rmdir(lock);
     else await rm(profile, { recursive: true, force: true });

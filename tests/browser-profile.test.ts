@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { discoverDatastoreBoundary } from "../src/policy.ts";
@@ -12,6 +12,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { SessionState } from "../src/tools.ts";
 
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const chromeUnavailable = await access(CHROME).then(() => false, () => 'Requires installed macOS Chrome');
 
 function listen(): Promise<{ url: string; close: () => Promise<void> }> {
 	const server = createServer((req, res) => {
@@ -61,7 +62,7 @@ function tool(state: SessionState, cwd: string) {
 	return (args: Record<string, unknown>) => registered!.execute("1", args, undefined, undefined, ctx);
 }
 
-test("shared profile keeps a fixture cookie across projects and a download uses the common root", { timeout: 120000 }, async () => {
+test("shared profile keeps a fixture cookie across projects and a download uses the common root", { skip: chromeUnavailable }, async () => {
 	const root = await mkdtemp(join(tmpdir(), "web-surfer-shared-"));
 	const profile = join(root, "profile");
 	const downloads = join(root, "downloads");
@@ -69,7 +70,10 @@ test("shared profile keeps a fixture cookie across projects and a download uses 
 	const projectB = join(root, "b");
 	const fixture = await listen();
 	const first = tool(session(projectA, profile, downloads), projectA);
-	const second = tool(session(projectB, profile, downloads), projectB);
+	const alias = join(root, 'alias');
+	await symlink(root, alias, 'dir');
+	const sharedViaAlias = join(alias, 'profile');
+	const second = tool(session(projectB, sharedViaAlias, downloads), projectB);
 	try {
 		await first({ action: "navigate", url: `${fixture.url}/set` });
 		await assert.rejects(second({ action: "start" }), /already owned/);
@@ -89,7 +93,7 @@ test("shared profile keeps a fixture cookie across projects and a download uses 
 	}
 });
 
-test("disposable Chrome close removes its temporary profile", { timeout: 60000 }, async () => {
+test("disposable Chrome close removes its temporary profile", { skip: chromeUnavailable }, async () => {
 	const chrome = await launchOwnedChrome(CHROME);
 	assert.equal(typeof chrome.pid, "number");
 	await chrome.close();
