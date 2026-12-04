@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerBrowserTool } from "./browser-tool.ts";
 import { registerWebSurferSession, registerWebSurferTools, getStateForCtx, type SessionState } from "./tools.ts";
 
 /**
@@ -14,6 +15,7 @@ export function createWebSurferExtension(): (pi: ExtensionAPI) => void {
 		const piState: { current?: SessionState } = {};
 		registerWebSurferTools(pi, (ctx) => getStateForCtx(piState, ctx));
 		registerWebSurferSession(pi, piState);
+		registerBrowserTool(pi, (ctx) => getStateForCtx(piState, ctx));
 	};
 }
 

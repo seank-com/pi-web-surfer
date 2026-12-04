@@ -47,7 +47,7 @@ const { createEventBus } = await import(pathToFileURL(join(process.env.TEST_PI_H
 const loaded = await loadExtensions([join(process.cwd(), "node_modules/@seank/pi-web-surfer/dist/index.js")], process.cwd(), createEventBus());
 assert.deepEqual(loaded.errors, []);
 assert.equal(loaded.extensions.length, 1);
-assert.deepEqual([...loaded.extensions[0].tools.keys()].sort(), ["web_fetch", "web_search"]);
+assert.deepEqual([...loaded.extensions[0].tools.keys()].sort(), ["web_browser", "web_fetch", "web_search"]);
 for (const event of ["session_start", "session_shutdown"]) {
   assert.ok(loaded.extensions[0].handlers.has(event), event);
 }

@@ -1,10 +1,10 @@
 # Web surfer
 
-`web_fetch` and `web_search` for Pi. `web_fetch` downloads a URL (or reads a
-local file) into a protected temporary artifact and serves bounded pages without
-re-downloading; `web_search` searches the web via Google grounding with a
-keyless DuckDuckGo fallback. This document is the product contract the package
-implements.
+`web_fetch` and `web_search` for Pi, plus an explicit `web_browser` for visible
+local Chrome. `web_fetch` downloads a URL (or reads a local file) into a
+protected temporary artifact and serves bounded pages without re-downloading;
+`web_search` searches the web via Google grounding with a keyless DuckDuckGo
+fallback. This document is the product contract the package implements.
 
 Cache placement and `saveTo` use the active pi-markdown-datastore public v1
 ownership API when that service is installed, configured, and ready. A missing
@@ -130,7 +130,7 @@ visible. Configuration is loaded as a complete document, not partially applied.
 ```
 
 `downloadsDir` is the export root. When the key is absent, startup persists
-`<project>/downloads` and creates that directory. An explicit value, including a
+`~/Downloads` and creates that directory if missing. An explicit value, including a
 home-relative path such as `~/Downloads/example`, is preserved. Missing download
 directories are created during startup and must be accessible. A malformed or
 unreadable configuration is not overwritten with this default. Failure to create
@@ -504,6 +504,38 @@ than buffering it without limit; the decoded-response cap is 1 MiB.
 A source-count limit alone does not bound generated answer text; the complete
 model-facing text bound includes attribution, warnings and omission disclosures.
 
+## web_browser
+
+`web_browser` is the interactive tool. It does not replace `web_fetch` or
+`web_search`, and it does not start at load, session start, or from a
+LaunchAgent. Chrome starts or is reused only when the tool is called.
+
+The browser is visible local Chrome. Debugging stays on loopback. The owned
+profile is a configured managed profile whose user-data directory is not the
+personal default. Do not attach to an unknown process, a mismatched port, or
+the signed-in personal profile. Ready means Playwright can operate a tab in
+that owned browser, not merely that a port answered.
+
+A later call reuses that same managed browser and profile. It does not launch
+a second one. The tool can navigate, read rendered content, click, fill a
+field, and download. Rendered page text is untrusted. A download is verified
+only when the final file is in the configured `downloadsDir`, at the reported
+path, with the expected bytes. A Playwright staging path is not that file.
+The existing no-overwrite rule still applies. Downloads use `~/Downloads` by default; a disposable test uses its own profile and explicitly sets its download directory.
+
+Set `browserProfile` to one absolute or home-relative user-data directory shared by every workspace. It must not be Chrome’s personal directory and must not be relative to the project. Omit it for a disposable directory that is removed on close. A sibling lock next to the canonical profile directory gives exclusive ownership, even when parent paths use different aliases. An overlapping start refuses, and a stale lock is not recovered automatically. Shared mode uses the owned browser’s persistent context. Disposable mode keeps an isolated context and has no handoff. Navigation accepts absolute HTTP(S) URLs without embedded credentials and uses Chrome’s normal networking, including redirects and subresources. `web_browser` adds no network policy beyond the OS security boundary. Loopback-only applies to the owned CDP listener, not page destinations.
+
+`release` records the controlled tab, disconnects that tool’s Playwright connection without closing Chrome, and only then drops the controller claim. `attach` claims the same lock and connects only to the recorded loopback endpoint. It selects the recorded tab, not whichever tab is first, and does not navigate. If connect or tab lookup fails after the claim, the claim is released and Chrome is left running. A sister who is not the controller cannot start, navigate, click, fill, read, download, or close until she attaches. Only one controller exists. `close`, including close after attach, asks the owned browser to close and removes the lock only after the recorded process has exited, so a new launch cannot overlap shutdown. Session shutdown while still the launching controller does the same. A released launcher’s session shutdown does not kill Chrome. A shared managed Chrome is started in its own session, and release unrefs it, so the launching process can exit without stopping that browser. Disposable Chrome stays a normal child and is removed on close. Verified downloads and the configured profile directory remain. Do not attach to an arbitrary Chrome or kill an unrelated one. There is no daemon, process search, or crash recovery.
+
+The disposable acceptance test uses a local page, not an outside site and not
+a live profile. It navigates, reads, clicks, and fills; calls again and sees
+the same browser; downloads a known file and checks its path and bytes.
+
+The first separately authorized live task is a public comparison of the Monroe
+hotel totals, including taxes and fees, on comparable cancellation terms. Do
+not book or sign in. An access block is reported. It is not a prompt to switch
+profiles or work around the block.
+
 ## Failures and cancellation
 
 **Result convention:** expected failures return one model-readable
@@ -591,7 +623,8 @@ own fixed values; project configuration owns its documented overrides.
 
 | Restriction | Why (what failure does it prevent) |
 | --- | --- |
-| `downloadsDir` export root, default `<project>/downloads`, created at startup | Gives user-facing exports an explicit destination rather than interpreting save paths against cwd. The default remains inside the project; cwd is not a new OS security boundary. Approved by issues #8 and #5. Implemented in `src/config.ts` and `src/fetchcore.ts`. |
+| `downloadsDir` export root, default `~/Downloads`, created at startup | Gives browser downloads and fetch exports a common destination. Issues #8 and #5 approved the export-root policy; issue #6 records the approved home-relative default. Project configuration can override it. Implemented in `src/config.ts` and `src/fetchcore.ts`. |
+| `src/browser.ts` and `src/browser-tool.ts` launch Chrome on explicit request, expose CDP only on loopback, and attach only to the owned browser. A shared `browserProfile` is one absolute or home-relative user-data directory, never the personal Chrome directory. The sibling lock is exclusive. `release` records the controlled tab, disconnects without closing Chrome, and unrefs that shared process so the launcher can exit. `attach` claims that lock and selects the recorded tab. A failed attach releases the claim and does not close Chrome. `close` removes the lock only after the recorded process exits. Disposable Chrome is not detached. Omit the profile for a disposable directory and isolated context. | Issue #6 approves explicit launch, local debugging, and owned profiles. Sean approved same-window handoff in group message 2065, the recorded-tab follow-up in group message 2067, and survival after the launching process exits in group message 2069. [Chrome 136 and later](https://developer.chrome.com/blog/remote-debugging-port?hl=en) ignore remote-debugging flags for Chrome's standard user-data directory. |
 | Relative and contained-absolute `saveTo` only; symlink traversal and overwrite refused; protected config directory refused | Prevents export escape and clobbering durable configuration. Approved by issue #8, retaining the earlier symlink, no-overwrite, and config-path rules. |
 | Ready policy-v1 datastore ownership checked before fetch work and again at publication; no reply and `CONFIG_MISSING` do not block; other public policy errors block affected fetch/export | Prevents unvalidated writes into configured stores without making standalone or genuinely unconfigured use fail closed. Approved by issue #5. |
 | External response cap default 1 MiB, ceiling 64 MiB; page budget default 51,200, ceiling 256,000; redirects default 5; search results 1-10; search text 51,200 bytes; artifact retention 1 hour; template depth 3 | Existing product bounds in this document. Owner approval for retaining each numeric bound is not restated in issues #5 or #8. Flagged, not changed. |

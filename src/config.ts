@@ -27,6 +27,7 @@ export interface WebSurferConfig {
 	fetch: FetchConfig;
 	/** Configured downloads directory spelling, including home-relative paths. */
 	downloadsDir?: string;
+	browserProfile?: string;
 }
 
 export const CONFIG_SCHEMA_VERSION = 1;
@@ -131,7 +132,7 @@ export function loadConfig(cwd: string, configDirName = ".pi"): ConfigLoadResult
 		return { invalid: "config root must be a JSON object" };
 	}
 	const root = doc as Record<string, unknown>;
-	const unknownRoot = Object.keys(root).filter((k) => k !== "schemaVersion" && k !== "search" && k !== "fetch" && k !== "downloadsDir");
+	const unknownRoot = Object.keys(root).filter((k) => k !== "schemaVersion" && k !== "search" && k !== "fetch" && k !== "downloadsDir" && k !== "browserProfile");
 	if (unknownRoot.length > 0) return { invalid: `unknown config keys: ${unknownRoot.join(", ")}` };
 	if (root.schemaVersion !== undefined && root.schemaVersion !== CONFIG_SCHEMA_VERSION) {
 		return { invalid: `unsupported schemaVersion: ${String(root.schemaVersion)}` };
@@ -147,6 +148,13 @@ export function loadConfig(cwd: string, configDirName = ".pi"): ConfigLoadResult
 		const problem = validateFetch(root.fetch, result.config!.fetch);
 		if (problem) return { invalid: problem };
 	}
+	if (root.browserProfile !== undefined) {
+		if (typeof root.browserProfile !== 'string' || root.browserProfile.length === 0) return { invalid: 'browserProfile must be a shared absolute or home-relative path' };
+		if (!(root.browserProfile.startsWith('/') || root.browserProfile === '~' || root.browserProfile.startsWith('~/'))) return { invalid: 'browserProfile must be a shared absolute or home-relative path' };
+		const resolved = resolveConfiguredPath(root.browserProfile, '/');
+		if (resolved === resolveConfiguredPath('~/Library/Application Support/Google/Chrome', '/')) return { invalid: 'browserProfile must not be the personal Chrome directory' };
+		result.config!.browserProfile = root.browserProfile;
+	}
 	if (root.downloadsDir !== undefined) {
 		if (typeof root.downloadsDir !== "string" || root.downloadsDir.length === 0) {
 			result.downloadsError = "downloadsDir: must be a non-empty path";
@@ -157,9 +165,7 @@ export function loadConfig(cwd: string, configDirName = ".pi"): ConfigLoadResult
 	return result;
 }
 
-export function defaultDownloadsDir(cwd: string): string {
-	return path.join(cwd, "downloads");
-}
+export const DEFAULT_DOWNLOADS_DIR = "~/Downloads";
 
 /** Resolve a configured path. Home-relative spellings use the process home directory. */
 export function resolveConfiguredPath(value: string, cwd: string): string {
@@ -169,7 +175,7 @@ export function resolveConfiguredPath(value: string, cwd: string): string {
 
 /**
  * Ordinary startup: create missing config/download directories, persist an
- * absent downloadsDir as <project>/downloads, and check that the effective
+ * absent downloadsDir as ~/Downloads, and check that the effective
  * directory can be accessed. Malformed config is not overwritten.
  */
 export function initializeDownloads(cwd: string, configDirName = ".pi"): ConfigLoadResult {
@@ -189,7 +195,7 @@ export function initializeDownloads(cwd: string, configDirName = ".pi"): ConfigL
 		exists = false;
 	}
 	if (!exists || loaded.config.downloadsDir === undefined) {
-		const spelling = defaultDownloadsDir(cwd);
+		const spelling = DEFAULT_DOWNLOADS_DIR;
 		try {
 			persistDownloadsDir(cwd, configDirName, spelling, exists);
 		} catch (error) {

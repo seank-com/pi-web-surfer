@@ -3,7 +3,7 @@ import { existsSync, lstatSync } from "node:fs";
 import { lstat, mkdir, open, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { ConfigLoadResult, FetchConfig } from "./config.ts";
-import { BODY_BYTES_CEILING, CHUNK_BYTES_CEILING, DEFAULT_CONFIG, defaultDownloadsDir, resolveConfiguredPath } from "./config.ts";
+import { BODY_BYTES_CEILING, CHUNK_BYTES_CEILING, DEFAULT_CONFIG, DEFAULT_DOWNLOADS_DIR, resolveConfiguredPath } from "./config.ts";
 import {
 	CancelledError,
 	KeyLock,
@@ -554,7 +554,7 @@ function isContinuationByte(text: Buffer, offset: number): boolean {
 function effectiveDownloadsRoot(env: FetchEnvironment): string {
 	if (env.config.resolvedDownloadsDir) return env.config.resolvedDownloadsDir;
 	const spelling = env.config.config?.downloadsDir;
-	return resolveConfiguredPath(spelling && spelling.length > 0 ? spelling : defaultDownloadsDir(env.cwd), env.cwd);
+	return resolveConfiguredPath(spelling && spelling.length > 0 ? spelling : DEFAULT_DOWNLOADS_DIR, env.cwd);
 }
 
 async function performSaveTo(
@@ -567,7 +567,7 @@ async function performSaveTo(
 	return performSaveToImpl(relative, effectiveDownloadsRoot(env), configDir, env.boundary, sourceBytes,env.signal);
 }
 
-async function performSaveToImpl(
+export async function performSaveToImpl(
 	saveTo: string | undefined,
 	downloadsRoot: string,
 	configDir: string,
