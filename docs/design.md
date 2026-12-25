@@ -178,6 +178,8 @@ retry loops, cache quotas, or performance gates are implied by this document.
 | `memberIndex` | With `convert`, explicitly decompress/convert this zero-based ZIP entry only |
 | `view` | `page` (default), or `artifact` for identity/provenance without inline source text |
 
+A retained body that contains `Enable JavaScript and cookies to continue` keeps its original status and body. The result appends one advisory to try `web_browser` for the rendered page. It does not launch the browser, retry, or treat the status as success. Sean specified that key on December 25, 2026.
+
 The fetch-to-artifact, page-without-re-download, and explicit save feature are
 core behavior. `artifactId` and `refresh`, their combination rules, and the
 publication details below are refinements for correctness under concurrent

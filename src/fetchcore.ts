@@ -526,6 +526,9 @@ function finishPage(args: {
 	for (const w of args.details.warnings ?? []) {
 		lines.push(`[warning: ${w.message}]`);
 	}
+	if (args.text.includes("Enable JavaScript and cookies to continue")) {
+		lines.push("[advisory: This page asks for JavaScript. Try the browser tool for the rendered page. Do not launch it automatically, retry, or work around access control.]");
+	}
 	return { content: [{ type: "text", text: lines.join("\n") }], details: args.details };
 }
 
