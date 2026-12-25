@@ -92,6 +92,16 @@ async function startFixtureServer(crossBaseUrl?: string): Promise<ServerHarness>
 			res.end("boom");
 			return;
 		}
+		if (url.pathname === "/js-interstitial") {
+			res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+			res.end("Enable JavaScript and cookies to continue");
+			return;
+		}
+		if (url.pathname === "/forbidden-other") {
+			res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+			res.end("nope");
+			return;
+		}
 		if (url.pathname === "/post-echo") {
 			const chunks: Buffer[] = [];
 			req.on("data", (c) => chunks.push(c));
@@ -336,6 +346,23 @@ test("non-2xx responses retain the body with a disclosed status warning", async 
 	assert.equal(result.details.httpStatus, 500);
 	assert.ok(result.details.warnings?.some((w) => w.code === "http_error"));
 	assert.match(result.content[0].text, /boom/);
+});
+
+test("a JavaScript interstitial keeps its status and body and suggests the browser", async (t) => {
+	const server = await startFixtureServer();
+	const { dir, cleanup } = projectDir();
+	t.after(async () => {
+		await server.close();
+		cleanup();
+	});
+	const result = await executeFetch({ url: `${server.baseUrl}/js-interstitial` }, makeEnv(dir));
+	assert.equal(result.details.httpStatus, 403);
+	assert.match(result.content[0].text, /Enable JavaScript and cookies to continue/);
+	assert.match(result.content[0].text, /Try the browser tool/);
+	assert.doesNotMatch(result.content[0].text, /web_browser\(/);
+	const other = await executeFetch({ url: `${server.baseUrl}/forbidden-other` }, makeEnv(dir));
+	assert.equal(other.details.httpStatus, 403);
+	assert.doesNotMatch(other.content[0].text, /Try the browser tool/);
 });
 
 test("binary responses are stored as artifacts, not inlined", async (t) => {
